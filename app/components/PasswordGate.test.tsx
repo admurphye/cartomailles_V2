@@ -57,6 +57,74 @@ afterEach(async () => {
 
 describe("Firebase login independently of retired routes", () => {
   const subscribe = () => [...container.querySelectorAll("button")].find((button) => button.textContent === "S’abonner")!;
+  const manage = () => [...container.querySelectorAll("button")].find((button) => button.textContent === "Gérer mon abonnement")!;
+  const paidSession = async () => {
+    mocks.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ authorized: true, validUntil: Date.now() + 3600000 })));
+    await session({ uid: "member" });
+  };
+  it("offers subscription management only after a server access grant", async () => {
+    await session({ uid: "member" });
+    expect(manage()).toBeUndefined();
+    await paidSession();
+    expect(manage()).toBeDefined();
+    expect(container.querySelector("[data-editor]")).not.toBeNull();
+    await session(null);
+    expect(manage()).toBeUndefined();
+  });
+  it("opens an authenticated portal once without changing access rights", async () => {
+    await paidSession();
+    let resolve!: (response: Response) => void;
+    mocks.fetch.mockReturnValueOnce(new Promise((finish) => { resolve = finish; }));
+    await act(async () => { const button = manage(); button.click(); button.click(); });
+    expect(mocks.fetch).toHaveBeenCalledTimes(2);
+    expect(mocks.fetch).toHaveBeenLastCalledWith("/api/stripe/portal", expect.objectContaining({
+      method: "POST", headers: { Authorization: "Bearer firebase-test-token" }, credentials: "omit", cache: "no-store",
+    }));
+    expect(container.textContent).toContain("Ouverture du portail…");
+    await act(async () => { resolve(new Response(JSON.stringify({ url: "https://billing.stripe.com/p/session/test" }))); });
+    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith("https://billing.stripe.com/p/session/test");
+    expect(container.querySelector("[data-editor]")).not.toBeNull();
+    await act(async () => { window.dispatchEvent(new Event("pageshow")); });
+    expect(mocks.fetch).toHaveBeenLastCalledWith("/api/billing/access", expect.anything());
+  });
+  it.each(["https://billing.stripe.com.evil.invalid/session", "http://billing.stripe.com/session",
+    "https://user@billing.stripe.com/session", "javascript:alert(1)", null])("rejects an unsafe portal URL %s", async (url) => {
+    await paidSession();
+    mocks.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ url })));
+    await act(async () => { manage().click(); });
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(container.querySelector("[role=alert]")).not.toBeNull();
+    expect(manage().disabled).toBe(false);
+    expect(container.querySelector("[data-editor]")).not.toBeNull();
+  });
+  it.each([401, 403, 503])("shows a recoverable portal error for HTTP %s", async (status) => {
+    await paidSession();
+    mocks.fetch.mockResolvedValueOnce(new Response("private-service-data", { status }));
+    await act(async () => { manage().click(); });
+    expect(container.textContent).not.toContain("private-service-data");
+    expect(container.querySelector("[role=alert]")).not.toBeNull();
+    expect(manage().disabled).toBe(false);
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+  it("ignores stale portal responses after an account change", async () => {
+    await paidSession();
+    let resolve!: (response: Response) => void;
+    mocks.fetch.mockReturnValueOnce(new Promise((finish) => { resolve = finish; }));
+    await act(async () => { manage().click(); });
+    await session({ uid: "other" });
+    await act(async () => { resolve(new Response(JSON.stringify({ url: "https://billing.stripe.com/p/session/test" }))); });
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+  it("times out a stalled portal token request and permits retry", async () => {
+    vi.useFakeTimers();
+    await paidSession();
+    mocks.token.mockReturnValueOnce(new Promise(() => {}));
+    await act(async () => { manage().click(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+    expect(container.querySelector("[role=alert]")?.textContent).toContain("trop de temps");
+    expect(manage().disabled).toBe(false);
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
   it.each([
     [403, { authorized: false, status: "forbidden" }],
     [200, { authorized: false, status: "subscription_required" }],

@@ -7,6 +7,7 @@ import { createUserWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEm
 import { auth, isFirebaseConfigured } from "../lib/firebase";
 import { navigateToCheckout } from "../lib/checkoutNavigation";
 import SubscriptionPage from "./SubscriptionPage";
+import ManageSubscriptionButton from "./ManageSubscriptionButton";
 
 type PasswordGateProps = {
   children: React.ReactNode;
@@ -257,16 +258,19 @@ export default function PasswordGate({ children }: PasswordGateProps) {
       <>
         {children}
         {error && <p role="alert" className="fixed right-4 bottom-16 z-50 rounded-xl bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-        <button
-          type="button"
-          onClick={handleLogout}
-          disabled={submitting}
-          className="fixed right-4 bottom-4 z-50 flex items-center gap-2 rounded-xl border border-white/15 bg-[#302A34] px-4 py-2 text-sm text-white shadow-lg transition hover:bg-[#423A47]"
-          title="Se déconnecter"
-        >
-          <LogOut size={16} />
-          Déconnexion
-        </button>
+        <div className="fixed right-4 bottom-4 left-4 z-50 flex flex-wrap items-center justify-end gap-2 sm:left-auto">
+          <button
+            type="button"
+            onClick={handleLogout}
+            disabled={submitting}
+            className="flex min-h-11 items-center gap-2 rounded-xl border border-white/15 bg-[#302A34] px-4 py-2 text-sm text-white shadow-lg transition hover:bg-[#423A47]"
+            title="Se déconnecter"
+          >
+            <LogOut size={16} />
+            Déconnexion
+          </button>
+          <ManageSubscriptionButton getUser={() => sessionUser.current} />
+        </div>
       </>
     );
   }

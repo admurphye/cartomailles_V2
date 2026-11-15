@@ -8,7 +8,7 @@ const result = spawnSync(process.execPath, [
   "--no-experimental-require-module",
   "-e",
   `(async () => {
-    for (const route of ["billing/access", "stripe/checkout", "stripe/webhook", "cron/review-notifications"]) {
+    for (const route of ["billing/access", "stripe/checkout", "stripe/portal", "stripe/webhook", "cron/review-notifications"]) {
       await require("./.next/server/app/api/" + route + "/route.js");
       console.log(route + ": loaded without require(ESM)");
     }
