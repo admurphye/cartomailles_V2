@@ -6,6 +6,7 @@ import { FirebaseError } from "firebase/app";
 import { createUserWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
 import { auth, isFirebaseConfigured } from "../lib/firebase";
 import { navigateToCheckout } from "../lib/checkoutNavigation";
+import SubscriptionPage from "./SubscriptionPage";
 
 type PasswordGateProps = {
   children: React.ReactNode;
@@ -271,15 +272,15 @@ export default function PasswordGate({ children }: PasswordGateProps) {
   }
 
   if (signedIn) {
+    if (!accessError) {
+      return <SubscriptionPage preparing={preparingCheckout} submitting={submitting} error={error}
+        onSubscribe={handleSubscribe} onRefresh={() => refreshAccess.current()} onLogout={handleLogout} />;
+    }
     return (
       <main className="min-h-screen bg-[#FFF9F5] flex items-center justify-center px-6">
         <div className="w-full max-w-md rounded-3xl bg-white shadow-xl border border-pink-100 p-10 text-[#5B2E4D]">
-          <h1 className="text-2xl font-bold">{accessError ? "Vérification indisponible" : "Un abonnement est nécessaire"}</h1>
-          {accessError ? <p role="alert" className="mt-4">{accessError}</p> : <>
-            <p className="mt-4">Votre compte est connecté. Un abonnement payé et en cours de validité est nécessaire pour accéder à Cartomailles.</p>
-            <button type="button" onClick={handleSubscribe} disabled={preparingCheckout || submitting} className="mt-6 w-full rounded-xl bg-[#D98CA8] py-3 text-white disabled:opacity-60">{preparingCheckout ? "Préparation du paiement…" : "S’abonner"}</button>
-            {preparingCheckout && <p role="status" className="mt-3">Préparation de votre session Stripe test…</p>}
-          </>}
+          <h1 className="text-2xl font-bold">Vérification indisponible</h1>
+          <p role="alert" className="mt-4">{accessError}</p>
           {error && <p role="alert" className="mt-4">{error}</p>}
           <button type="button" disabled={preparingCheckout} onClick={() => refreshAccess.current()} className="mt-4 w-full underline">Vérifier à nouveau</button>
           <button type="button" onClick={handleLogout} disabled={submitting || preparingCheckout} className="mt-4 w-full underline">Déconnexion</button>

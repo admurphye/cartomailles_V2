@@ -57,6 +57,44 @@ afterEach(async () => {
 
 describe("Firebase login independently of retired routes", () => {
   const subscribe = () => [...container.querySelectorAll("button")].find((button) => button.textContent === "S’abonner")!;
+  it.each([
+    [403, { authorized: false, status: "forbidden" }],
+    [200, { authorized: false, status: "subscription_required" }],
+    [200, { authorized: true, validUntil: Date.now() - 1000 }],
+  ])("does not offer checkout or open the editor for an invalid access response (%s, %j)", async (status, body) => {
+    mocks.fetch.mockResolvedValueOnce(new Response(JSON.stringify(body), { status }));
+    await session({ uid: "member" });
+    expect(container.textContent).toContain("Vérification indisponible");
+    expect(subscribe()).toBeUndefined();
+    expect(container.querySelector("[data-editor]")).toBeNull();
+  });
+  it("keeps the offer closed while a manual server recheck is pending", async () => {
+    await session({ uid: "member" });
+    let resolve!: (response: Response) => void;
+    mocks.fetch.mockReturnValueOnce(new Promise((finish) => { resolve = finish; }));
+    await act(async () => {
+      [...container.querySelectorAll("button")].find((button) => button.textContent === "Vérifier à nouveau")!.click();
+    });
+    expect(container.querySelector("[data-editor]")).toBeNull();
+    expect(subscribe()).toBeUndefined();
+    await act(async () => { resolve(new Response(JSON.stringify({ authorized: true, validUntil: Date.now() + 3600000 }))); });
+    expect(container.querySelector("[data-editor]")).not.toBeNull();
+  });
+  it("presents the monthly offer and clearly distinguishes the test price", async () => {
+    await session({ uid: "member" });
+    expect(container.querySelector("h1")?.textContent).toBe("S’abonner à Cartomailles");
+    expect(container.textContent).toContain("5,90 €");
+    expect(container.textContent).toContain("/mois");
+    const notice = container.querySelector("#checkout-test-notice")!;
+    expect(notice.textContent).toContain("1 €/mois");
+    expect(notice.textContent).toContain("Aucun paiement réel");
+    expect(subscribe().getAttribute("aria-describedby")).toBe(notice.id);
+    expect(container.querySelectorAll("li")).toHaveLength(4);
+    expect(container.textContent).toContain("PNG, SVG ou PDF");
+    expect(mocks.fetch).toHaveBeenCalledTimes(1);
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(container.querySelector("[data-editor]")).toBeNull();
+  });
   it("starts authenticated Checkout once and redirects only to Stripe", async () => {
     await session({ uid: "member" });
     let resolve!: (response: Response) => void;
@@ -127,6 +165,7 @@ describe("Firebase login independently of retired routes", () => {
     expect(container.querySelector("[data-editor]")).toBeNull();
     await session(null);
     expect(container.querySelector("form")).not.toBeNull();
+    expect(container.querySelector("#offer-title")).toBeNull();
     expect(container.querySelector("[data-editor]")).toBeNull();
   });
   it("signs in with Firebase and opens the editor only after the server grants access", async () => {
@@ -139,6 +178,7 @@ describe("Firebase login independently of retired routes", () => {
     expect(container.querySelector("[data-editor]")).toBeNull();
     await session({ uid: "test-user" });
     expect(container.querySelector("[data-editor]")).not.toBeNull();
+    expect(container.querySelector("#offer-title")).toBeNull();
     expect(mocks.fetch).toHaveBeenCalledWith("/api/billing/access", expect.objectContaining({ cache: "no-store", headers: { Authorization: "Bearer firebase-test-token" } }));
     await act(async () => { container.querySelector<HTMLButtonElement>("button")!.click(); });
     expect(mocks.logout).toHaveBeenCalledOnce();
@@ -178,6 +218,8 @@ describe("Firebase login independently of retired routes", () => {
     expect(container.querySelector("[data-editor]")).toBeNull();
     expect(container.textContent).toContain("Vérification indisponible");
     expect(container.querySelector("[role=alert]")).not.toBeNull();
+    expect(container.querySelector("#offer-title")).toBeNull();
+    expect(subscribe()).toBeUndefined();
   });
   it("does not accept stale access responses after logout or a user change", async () => {
     let resolve!: (response: Response) => void;

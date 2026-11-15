@@ -6,8 +6,8 @@ Variables serveur, à configurer dans l'environnement de déploiement concerné 
 
 | Variable | Valeur attendue |
 | --- | --- |
-| `STRIPE_ENVIRONMENT` | `test` actuellement, ou `live` lors de la commercialisation réelle |
-| `STRIPE_SECRET_KEY` | Clé secrète standard `sk_test_…` ou `sk_live_…` correspondant à cet environnement |
+| `STRIPE_ENVIRONMENT` | `test` uniquement ; le Checkout refuse le mode `live` |
+| `STRIPE_SECRET_KEY` | Clé secrète standard `sk_test_…` uniquement |
 | `STRIPE_PRICE_ID` | Identifiant du prix d'abonnement autorisé dans le même compte et environnement Stripe |
 | `APP_URL` | Origine HTTPS canonique de l'application, sans slash final ni chemin, par exemple `https://app.cartomailles.com` |
 
@@ -39,7 +39,17 @@ Erreurs génériques : 400 paramètres inattendus, 401 authentification, 403 ori
 Les erreurs SDK ne sont ni journalisées ni renvoyées au navigateur.
 
 Les URL de retour sont `APP_URL/?checkout=success` et `APP_URL/?checkout=canceled`.
-Ces paramètres n'accordent aucun accès. Aucune interface ni aucun bouton n'est ajouté.
+Ces paramètres n'accordent aucun accès. Le composant `SubscriptionPage`, affiché
+par `PasswordGate` aux comptes connectés après un refus serveur explicite
+`subscription_required`, présente le tarif commercial de **5,90 €/mois** et ouvre
+ce Checkout avec un jeton Firebase. Le prix Stripe de test existant à **1 €/mois**
+reste inchangé : aucun prix n'est créé et aucun paiement réel n'est activé.
+
+La page utilise une colonne sur téléphone et deux colonnes sur grand écran.
+Elle présente la création et la personnalisation des diagrammes, les projets et
+les exports PNG, SVG et PDF. Une erreur de vérification affiche un écran distinct,
+sans bouton d'abonnement. Après retour de Stripe, une nouvelle vérification serveur
+est nécessaire avant tout affichage du logiciel ; l'URL de succès ne suffit pas.
 
 ## Persistance et reprises
 
