@@ -3,6 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getFirebaseAdminFirestore } from "../firebaseAdmin";
+import { checkoutStage } from "./checkoutDiagnostics";
 import { readStoredFirestoreRecord, validateFirestoreRecord } from "../firestore/store";
 import type { CollectionName, FirestoreRecords, StoredRecord, StripeEnvironment } from "../firestore/types";
 
@@ -28,7 +29,9 @@ export function createCheckoutStore(environment: StripeEnvironment) {
 
   return {
     async reserve(uid: string, priceId: string, appUrl: string) {
+      checkoutStage("firestore_reserve_write");
       return db.runTransaction(async (tx) => {
+        checkoutStage("firestore_reserve_read");
         const accountRef = ref("checkoutAccounts", uid);
         const snapshot = await tx.get(accountRef);
         let account = snapshot.exists ? readStoredFirestoreRecord("checkoutAccounts", uid, environment, snapshot.data()) : null;
@@ -39,6 +42,7 @@ export function createCheckoutStore(environment: StripeEnvironment) {
           if (order.uid !== uid || order.customerId !== account.customerId) throw new CheckoutConflictError();
           if (order.status !== "expired") {
             if (order.status !== "pending" || account.priceId !== priceId || account.appUrl !== appUrl) throw new CheckoutConflictError();
+            checkoutStage("firestore_reserve_write");
             return { account, order };
           }
         }
@@ -64,6 +68,7 @@ export function createCheckoutStore(environment: StripeEnvironment) {
           currentOrderId: orderId, priceId, appUrl,
         });
         if (account) nextAccount.createdAt = account.createdAt;
+        checkoutStage("firestore_reserve_write");
         tx.create(ref("checkoutOrders", orderId), { ...order, ...metadata() });
         tx.set(accountRef, { ...nextAccount, ...metadata(), createdAt: account?.createdAt ?? FieldValue.serverTimestamp() });
         account = nextAccount;
@@ -72,7 +77,9 @@ export function createCheckoutStore(environment: StripeEnvironment) {
     },
 
     async attachCustomer(uid: string, orderId: string, customerId: string) {
+      checkoutStage("firestore_customer_write");
       await db.runTransaction(async (tx) => {
+        checkoutStage("firestore_customer_read");
         const accountRef = ref("checkoutAccounts", uid);
         const orderRef = ref("checkoutOrders", orderId);
         const customerRef = ref("stripeCustomers", customerId);
@@ -83,6 +90,7 @@ export function createCheckoutStore(environment: StripeEnvironment) {
         if (account.currentOrderId !== orderId || order.uid !== uid || order.status !== "pending" ||
             (account.customerId !== null && account.customerId !== customerId) ||
             (order.customerId !== null && order.customerId !== customerId)) throw new CheckoutConflictError();
+        checkoutStage("firestore_customer_write");
         if (c.exists) {
           const customer = readStoredFirestoreRecord("stripeCustomers", customerId, environment, c.data());
           if (customer.uid !== uid) throw new CheckoutConflictError();
@@ -96,7 +104,9 @@ export function createCheckoutStore(environment: StripeEnvironment) {
     },
 
     async attachSession(uid: string, orderId: string, customerId: string, sessionId: string) {
+      checkoutStage("firestore_session_write");
       await db.runTransaction(async (tx) => {
+        checkoutStage("firestore_session_read");
         const accountSnapshot = await tx.get(ref("checkoutAccounts", uid));
         const orderRef = ref("checkoutOrders", orderId);
         const snapshot = await tx.get(orderRef);
@@ -110,17 +120,21 @@ export function createCheckoutStore(environment: StripeEnvironment) {
           orderId, uid, sessionId, customerId, subscriptionId: order.subscriptionId,
           status: order.status, expiresAt: order.expiresAt, paidAt: order.paidAt,
         });
+        checkoutStage("firestore_session_write");
         tx.update(orderRef, { sessionId, updatedAt: FieldValue.serverTimestamp() });
       });
     },
 
     async expire(uid: string, orderId: string, sessionId: string) {
+      checkoutStage("firestore_expire_write");
       await db.runTransaction(async (tx) => {
+        checkoutStage("firestore_expire_read");
         const orderRef = ref("checkoutOrders", orderId);
         const snapshot = await tx.get(orderRef);
         if (!snapshot.exists) throw new CheckoutConflictError();
         const order = readStoredFirestoreRecord("checkoutOrders", orderId, environment, snapshot.data());
         if (order.uid !== uid || order.sessionId !== sessionId || order.status !== "pending") throw new CheckoutConflictError();
+        checkoutStage("firestore_expire_write");
         tx.update(orderRef, { status: "expired", updatedAt: FieldValue.serverTimestamp() });
       });
     },

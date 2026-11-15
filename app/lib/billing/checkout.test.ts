@@ -15,6 +15,7 @@ vi.mock("./checkoutStore", async (original) => ({
   ...await original<typeof import("./checkoutStore")>(), createCheckoutStore: mocks.store,
 }));
 import { createSubscriptionCheckout, getCheckoutConfig } from "./checkout";
+import { logCheckoutFailure, withCheckoutDiagnostics } from "./checkoutDiagnostics";
 
 const now = 1_800_000_000_000;
 const customer = () => ({ id: "cus_example", livemode: false, metadata: { firebaseUid: "uid1", environment: "test" } });
@@ -43,6 +44,39 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
 
 describe("secure subscription checkout", () => {
+  it.each([
+    ["price", "stripe_price_read", "stripe"],
+    ["reserve", "firestore_reserve_read", "firestore_read"],
+    ["customerCreate", "stripe_customer_create", "stripe"],
+    ["attachCustomer", "firestore_customer_read", "firestore_read"],
+    ["sessionCreate", "stripe_session_create", "stripe"],
+    ["attachSession", "firestore_session_read", "firestore_read"],
+  ] as const)("identifies a failure in %s without changing the thrown error", async (operation, stage, category) => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const error = new Error("private-customer-data");
+    mocks[operation].mockRejectedValueOnce(error);
+    try {
+      await withCheckoutDiagnostics(async () => {
+        try { await createSubscriptionCheckout("uid1"); }
+        catch (caught) { expect(caught).toBe(error); logCheckoutFailure(caught); }
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(spy.mock.calls[0][0])).toMatchObject({ stage, category });
+      expect(JSON.stringify(spy.mock.calls)).not.toMatch(/private-customer-data|uid1/);
+    } finally { spy.mockRestore(); }
+  });
+  it("distinguishes an invalid retrieved price from a Stripe API failure", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.price.mockResolvedValueOnce({ active: false });
+    try {
+      await withCheckoutDiagnostics(async () => {
+        try { await createSubscriptionCheckout("uid1"); }
+        catch (error) { logCheckoutFailure(error); }
+      });
+      expect(JSON.parse(spy.mock.calls[0][0])).toMatchObject({ stage: "stripe_price_validate", code: "PRICE_INVALID" });
+      expect(mocks.reserve).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
   it("persists ownership first and sends only server-selected parameters", async () => {
     expect(await createSubscriptionCheckout("uid1")).toBe("https://checkout.stripe.com/c/pay/example");
     expect(mocks.store).toHaveBeenCalledWith("test");

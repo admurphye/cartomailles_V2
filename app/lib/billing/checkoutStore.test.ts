@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({ db: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("../firebaseAdmin", () => ({ getFirebaseAdminFirestore: mocks.db }));
 import { createCheckoutStore } from "./checkoutStore";
+import { logCheckoutFailure, withCheckoutDiagnostics } from "./checkoutDiagnostics";
 
 // In-memory transactional Firestore double: atomic commits, serialized concurrent
 // calls and rollback on failure. No Firebase credentials or network are used.
@@ -63,6 +64,34 @@ beforeEach(() => {
 });
 
 describe("durable checkout ownership and reservations", () => {
+  it.each(["read", "write"] as const)("distinguishes a transaction %s failure", async (phase) => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const error = Object.assign(new Error("private-firestore-path"), { code: 7 });
+    mocks.db.mockReturnValue({
+      collection: (name: string) => reference(name),
+      runTransaction: async (callback: (tx: unknown) => Promise<unknown>) => {
+        await callback({
+          get: async (ref: Ref) => {
+            if (phase === "read") throw error;
+            return ref.query ? { docs: [] } : { exists: false };
+          },
+          create: () => {}, set: () => {},
+        });
+        throw error; // Simulates failure committing the staged transaction writes.
+      },
+    });
+    try {
+      await withCheckoutDiagnostics(async () => {
+        try { await createCheckoutStore("test").reserve("uid1", "price_example", "https://app.example.invalid"); }
+        catch (caught) { expect(caught).toBe(error); logCheckoutFailure(caught); }
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(spy.mock.calls[0][0])).toMatchObject({
+        stage: `firestore_reserve_${phase}`, category: `firestore_${phase}`, code: "PERMISSION_DENIED",
+      });
+      expect(JSON.stringify(spy.mock.calls)).not.toMatch(/private-firestore-path|uid1/);
+    } finally { spy.mockRestore(); }
+  });
   it("reserves one order for concurrent calls by the same UID", async () => {
     const store = createCheckoutStore("test");
     const results = await Promise.all(Array.from({ length: 5 }, () => store.reserve("uid1", "price_example", "https://app.example.invalid")));
