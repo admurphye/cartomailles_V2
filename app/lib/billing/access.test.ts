@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({ verify: vi.fn(), read: vi.fn(), store: vi.fn()
 vi.mock("server-only", () => ({}));
 vi.mock("../firebaseAdmin", async (importOriginal) => ({
   ...await importOriginal<typeof import("../firebaseAdmin")>(),
-  verifyFirebaseIdToken: mocks.verify,
+  verifyFirebaseIdentity: mocks.verify,
 }));
 vi.mock("../firestore/store", () => ({ createServerFirestoreStore: mocks.store }));
 import { FirebaseAuthServiceError, FirebaseIdTokenError } from "../firebaseAdmin";
@@ -24,7 +24,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(now);
   vi.stubEnv("STRIPE_ENVIRONMENT", "live");
-  mocks.verify.mockResolvedValue("verified-user");
+  vi.stubEnv("CARTOMAILLES_OWNER_UID", "");
+  mocks.verify.mockResolvedValue({ uid: "verified-user", emailVerified: true, expiresAt: now + 3600000 });
   mocks.store.mockReturnValue({ read: mocks.read });
   mocks.read.mockResolvedValue(entitlement());
 });
@@ -85,4 +86,10 @@ describe("read-only subscription access", () => {
     mocks.read.mockImplementation(async () => { vi.setSystemTime(now + 1000); return entitlement(); });
     expect(await checkCartomaillesAccess("token")).toEqual({ authorized: false, kind: "denied", reason: "outside_validity" });
   });
+});
+
+it("does not grant paid operations to the editor owner", async () => {
+  vi.stubEnv("CARTOMAILLES_OWNER_UID", "verified-user");
+  mocks.read.mockResolvedValue(null);
+  expect(await checkCartomaillesAccess("token")).toMatchObject({ authorized: false, reason: "missing_entitlement" });
 });

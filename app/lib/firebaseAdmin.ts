@@ -70,6 +70,10 @@ export class FirebaseAuthServiceError extends Error {
 
 /** Accepts the raw ID token, not an Authorization header. No subscription check. */
 export async function verifyFirebaseIdToken(idToken: string): Promise<string> {
+  return (await verifyFirebaseIdentity(idToken)).uid;
+}
+
+export async function verifyFirebaseIdentity(idToken: string) {
   if (typeof idToken !== "string" || !idToken.trim()) {
     throw new FirebaseIdTokenError();
   }
@@ -80,7 +84,7 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<string> {
     // Also reject revoked tokens and disabled users.
     const decoded = await auth.verifyIdToken(idToken, true);
     if (!decoded.uid) throw new FirebaseIdTokenError();
-    return decoded.uid;
+    return { uid: decoded.uid, emailVerified: decoded.email_verified === true, expiresAt: decoded.exp * 1000 };
   } catch (error) {
     // Fail closed without returning SDK details or the submitted token.
     const code = error && typeof error === "object" && "code" in error ? error.code : null;

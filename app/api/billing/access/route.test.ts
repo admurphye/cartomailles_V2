@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ verify: vi.fn(), read: vi.fn(), store: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("../../../lib/firebaseAdmin", async (original) => ({
-  ...await original<typeof import("../../../lib/firebaseAdmin")>(), verifyFirebaseIdToken: mocks.verify,
+  ...await original<typeof import("../../../lib/firebaseAdmin")>(), verifyFirebaseIdentity: mocks.verify,
 }));
 vi.mock("../../../lib/firestore/store", () => ({ createServerFirestoreStore: mocks.store }));
 import { FirebaseIdTokenError } from "../../../lib/firebaseAdmin";
@@ -19,7 +19,8 @@ function entitlement(patch = {}) {
 beforeEach(() => {
   vi.resetAllMocks(); vi.useFakeTimers(); vi.setSystemTime(now);
   vi.stubEnv("STRIPE_ENVIRONMENT", "test");
-  mocks.verify.mockResolvedValue("verified-user"); mocks.read.mockResolvedValue(entitlement());
+  vi.stubEnv("CARTOMAILLES_OWNER_UID", "");
+  mocks.verify.mockResolvedValue({ uid: "verified-user", emailVerified: true, expiresAt: now + 3600000 }); mocks.read.mockResolvedValue(entitlement());
   mocks.store.mockReturnValue({ read: mocks.read });
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
@@ -61,10 +62,29 @@ describe("authenticated own subscription access API with simulated Firestore", (
     expect((await GET(request())).status).toBe(503);
   });
   it("isolates concurrent requests using their verified identities", async () => {
-    mocks.verify.mockImplementation(async (token: string) => token === "one" ? "verified-user" : "other-user");
+    mocks.verify.mockImplementation(async (token: string) => ({ uid: token === "one" ? "verified-user" : "other-user" }));
     mocks.read.mockImplementation(async (_collection: string, uid: string) => uid === "verified-user" ? entitlement() : null);
     const responses = await Promise.all([GET(request("Bearer one")), GET(request("Bearer two"))]);
     expect(responses.map((response) => response.status)).toEqual([200, 403]);
     expect(mocks.read).toHaveBeenCalledWith("entitlements", "other-user");
   });
+});
+
+it("limits owner access to the editor and to the token lifetime", async () => {
+  vi.stubEnv("CARTOMAILLES_OWNER_UID", "verified-user");
+  mocks.verify.mockResolvedValue({ uid: "verified-user", emailVerified: true, expiresAt: now + 30000 });
+  expect(await (await GET(request())).json()).toEqual({ authorized: true, owner: true, validUntil: now + 30000 });
+  expect(mocks.read).not.toHaveBeenCalled();
+});
+it("requires a confirmed address and rejects revoked owner tokens", async () => {
+  vi.stubEnv("CARTOMAILLES_OWNER_UID", "verified-user");
+  mocks.verify.mockResolvedValue({ uid: "verified-user", emailVerified: false });
+  expect(await (await GET(request())).json()).toEqual({ authorized: false, status: "verification_required" });
+  mocks.verify.mockRejectedValue(new FirebaseIdTokenError());
+  expect((await GET(request())).status).toBe(401);
+});
+it("still requires a subscription for every other UID", async () => {
+  vi.stubEnv("CARTOMAILLES_OWNER_UID", "other");
+  mocks.read.mockResolvedValue(null);
+  expect((await GET(request())).status).toBe(403);
 });

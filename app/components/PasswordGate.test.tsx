@@ -4,12 +4,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  verifyEmail: vi.fn(),
   listener: undefined as undefined | ((user: { uid: string; getIdToken: () => Promise<string> } | null) => void),
   unsubscribe: vi.fn(), login: vi.fn(), logout: vi.fn(), reset: vi.fn(), signup: vi.fn(), token: vi.fn(), fetch: vi.fn(), navigate: vi.fn(),
 }));
 vi.mock("../lib/firebase", () => ({ auth: { name: "mock-auth" }, isFirebaseConfigured: true }));
 vi.mock("../lib/checkoutNavigation", () => ({ navigateToCheckout: mocks.navigate }));
 vi.mock("firebase/auth", () => ({
+  sendEmailVerification: mocks.verifyEmail,
   onAuthStateChanged: (_auth: unknown, listener: typeof mocks.listener) => {
     mocks.listener = listener;
     return mocks.unsubscribe;
@@ -58,6 +60,23 @@ afterEach(async () => {
 describe("Firebase login independently of retired routes", () => {
   const subscribe = () => [...container.querySelectorAll("button")].find((button) => button.textContent === "S’abonner")!;
   const manage = () => [...container.querySelectorAll("button")].find((button) => button.textContent === "Gérer mon abonnement")!;
+  it("keeps the billing portal out of the owner editor", async () => {
+    mocks.fetch.mockResolvedValueOnce(Response.json({ authorized: true, owner: true, validUntil: Date.now() + 600000 }));
+    await session({ uid: "owner" });
+    expect(container.querySelector("[data-editor]")).toBeTruthy();
+    expect(manage()).toBeUndefined();
+  });
+  it("requires an explicit action to send verification and keeps the editor closed", async () => {
+    mocks.fetch.mockResolvedValueOnce(Response.json({ authorized: false, status: "verification_required" }, { status: 403 }));
+    await session({ uid: "owner" });
+    expect(mocks.verifyEmail).not.toHaveBeenCalled();
+    const send = [...container.querySelectorAll("button")].find(button => button.textContent?.includes("Envoyer"));
+    await act(async () => { send!.click(); });
+    expect(mocks.verifyEmail).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain("E-mail envoyé");
+    expect(container.querySelector("[data-editor]")).toBeNull();
+    expect(subscribe()).toBeUndefined();
+  });
   const paidSession = async () => {
     mocks.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ authorized: true, validUntil: Date.now() + 3600000 })));
     await session({ uid: "member" });

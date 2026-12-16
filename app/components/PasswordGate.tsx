@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { LogOut } from "lucide-react";
+import { sendEmailVerification } from "firebase/auth";
 import { FirebaseError } from "firebase/app";
 import { createUserWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
 import { auth, isFirebaseConfigured } from "../lib/firebase";
@@ -15,6 +16,8 @@ type PasswordGateProps = {
 
 export default function PasswordGate({ children }: PasswordGateProps) {
   const [authorized, setAuthorized] = useState(false);
+  const [owner, setOwner] = useState(false);
+  const [verifyEmail, setVerifyEmail] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   const [accessError, setAccessError] = useState("");
   const [creatingAccount, setCreatingAccount] = useState(false);
@@ -45,6 +48,7 @@ export default function PasswordGate({ children }: PasswordGateProps) {
 
     async function checkAccess(user: User) {
       const requestGeneration = ++generation;
+      setVerifyEmail(false);
       controller?.abort();
       clearTimeout(timer); clearTimeout(requestTimer);
       const requestController = new AbortController();
@@ -71,11 +75,15 @@ export default function PasswordGate({ children }: PasswordGateProps) {
           clearTimeout(expiryTimer);
           allowedUntil = 0; setAuthorized(false);
           setAccessError("Votre session a expiré ou a été révoquée. Déconnectez-vous puis reconnectez-vous.");
+        } else if (response.status === 403 && result.authorized === false && result.status === "verification_required") {
+          clearTimeout(expiryTimer);
+          allowedUntil = 0; setAuthorized(false); setVerifyEmail(true);
+          setAccessError("Confirmez votre adresse e-mail pour ouvrir l’éditeur, puis déconnectez-vous et reconnectez-vous.");
         } else if (response.status === 403 && result.authorized === false && result.status === "subscription_required") {
           clearTimeout(expiryTimer);
           allowedUntil = 0; setAuthorized(false); setAccessError("");
         } else if (response.ok && result.authorized === true && Number.isSafeInteger(result.validUntil) && result.validUntil > Date.now()) {
-          allowedUntil = result.validUntil; setAuthorized(true); setAccessError("");
+          allowedUntil = result.validUntil; setOwner(result.owner === true); setAuthorized(true); setAccessError("");
           clearTimeout(expiryTimer);
           expiryTimer = setTimeout(() => {
             if (Date.now() >= allowedUntil) { setAuthorized(false); setLoading(true); }
@@ -269,7 +277,7 @@ export default function PasswordGate({ children }: PasswordGateProps) {
             <LogOut size={16} />
             Déconnexion
           </button>
-          <ManageSubscriptionButton getUser={() => sessionUser.current} />
+          {!owner && <ManageSubscriptionButton getUser={() => sessionUser.current} />}
         </div>
       </>
     );
@@ -283,7 +291,20 @@ export default function PasswordGate({ children }: PasswordGateProps) {
     return (
       <main className="min-h-screen bg-[#FFF9F5] flex items-center justify-center px-6">
         <div className="w-full max-w-md rounded-3xl bg-white shadow-xl border border-pink-100 p-10 text-[#5B2E4D]">
-          <h1 className="text-2xl font-bold">Vérification indisponible</h1>
+          <h1 className="text-2xl font-bold">{verifyEmail ? "Confirmez votre adresse" : "Vérification indisponible"}</h1>
+          {verifyEmail && <button type="button" className="mt-4 w-full underline" disabled={submitting || !!message}
+            onClick={async () => {
+              const user = sessionUser.current;
+              if (!user || submitting) return;
+              setSubmitting(true); setError("");
+              try {
+                await sendEmailVerification(user);
+                if (sessionUser.current === user) setMessage("E-mail envoyé. Pensez à vérifier vos courriers indésirables.");
+              } catch {
+                if (sessionUser.current === user) setError("Envoi impossible. Reconnectez-vous et réessayez.");
+              } finally { setSubmitting(false); }
+            }}>Envoyer l’e-mail de vérification</button>}
+          {verifyEmail && message && <p role="status">{message}</p>}
           <p role="alert" className="mt-4">{accessError}</p>
           {error && <p role="alert" className="mt-4">{error}</p>}
           <button type="button" disabled={preparingCheckout} onClick={() => refreshAccess.current()} className="mt-4 w-full underline">Vérifier à nouveau</button>
