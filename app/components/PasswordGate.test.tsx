@@ -76,6 +76,10 @@ describe("Firebase login independently of retired routes", () => {
     expect(container.textContent).toContain("E-mail envoyé");
     expect(container.querySelector("[data-editor]")).toBeNull();
     expect(subscribe()).toBeUndefined();
+    mocks.fetch.mockResolvedValueOnce(Response.json({ authorized: true, owner: true, validUntil: Date.now() + 600000 }));
+    await act(async () => { [...container.querySelectorAll("button")].find(button => button.textContent === "Vérifier à nouveau")!.click(); });
+    expect(mocks.token).toHaveBeenLastCalledWith(true);
+    expect(container.querySelector("[data-editor]")).toBeTruthy();
   });
   const paidSession = async () => {
     mocks.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ authorized: true, validUntil: Date.now() + 3600000 })));

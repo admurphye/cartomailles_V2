@@ -46,7 +46,7 @@ export default function PasswordGate({ children }: PasswordGateProps) {
     let requestTimer: ReturnType<typeof setTimeout> | undefined;
     let allowedUntil = 0;
 
-    async function checkAccess(user: User) {
+    async function checkAccess(user: User, refreshToken = false) {
       const requestGeneration = ++generation;
       setVerifyEmail(false);
       controller?.abort();
@@ -64,7 +64,7 @@ export default function PasswordGate({ children }: PasswordGateProps) {
         setAccessError("La vérification de votre abonnement est indisponible. Veuillez réessayer.");
       }, { once: true });
       try {
-        const token = await user.getIdToken();
+        const token = await user.getIdToken(refreshToken);
         if (!isCurrent() || signal.aborted) return;
         const response = await fetch("/api/billing/access", {
           headers: { Authorization: `Bearer ${token}` }, cache: "no-store", credentials: "omit", signal,
@@ -78,7 +78,7 @@ export default function PasswordGate({ children }: PasswordGateProps) {
         } else if (response.status === 403 && result.authorized === false && result.status === "verification_required") {
           clearTimeout(expiryTimer);
           allowedUntil = 0; setAuthorized(false); setVerifyEmail(true);
-          setAccessError("Confirmez votre adresse e-mail pour ouvrir l’éditeur, puis déconnectez-vous et reconnectez-vous.");
+          setAccessError("Confirmez votre adresse e-mail, puis cliquez sur « Vérifier à nouveau » pour ouvrir l’éditeur.");
         } else if (response.status === 403 && result.authorized === false && result.status === "subscription_required") {
           clearTimeout(expiryTimer);
           allowedUntil = 0; setAuthorized(false); setAccessError("");
@@ -103,7 +103,7 @@ export default function PasswordGate({ children }: PasswordGateProps) {
       }
     }
     refreshAccess.current = () => {
-      if (currentUser) { setAccessError(""); setLoading(true); void checkAccess(currentUser); }
+      if (currentUser) { setAccessError(""); setLoading(true); void checkAccess(currentUser, true); }
     };
     const onFocus = () => {
       if (!currentUser) return;
